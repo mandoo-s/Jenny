@@ -242,7 +242,8 @@ var timer = null;
 function stopTimer(){ if(timer){ clearInterval(timer); timer = null; } }
 function startTimer(){
   stopTimer(); if(S.exam&&S.marks[S.idx]) S.marks[S.idx].as=performance.now(); recStart(); beep(); S.t0 = performance.now(); S.phase = "answering"; renderStage();
-  timer = setInterval(function(){ S.elapsed = performance.now()-S.t0; var el = document.getElementById("time"); if(el) el.innerHTML = timeHtml(S.elapsed); }, 100);
+  timer = setInterval(function(){ S.elapsed = performance.now()-S.t0; var el = document.getElementById("time"); if(el) el.innerHTML = timeHtml(S.elapsed);
+    if(S.exam && !S.replayUsed){ var rb = document.getElementById("replay"); if(rb){ if(S.elapsed>=3000){ rb.disabled = true; rb.textContent = "다시 듣기 시간이 지났어요"; } else { rb.textContent = "질문 다시 듣기 (3초 이내 1회 · "+Math.max(1,Math.ceil((3000-S.elapsed)/1000))+"초 남음)"; } } } }, 100);
 }
 function dropRec(i){ var r = S.recs[i]; if(r && r.url){ try{ URL.revokeObjectURL(r.url); }catch(e){} } S.recs[i] = null; }
 function dropAll(){ S.recs.forEach(function(_,i){ dropRec(i); }); S.recs = []; }
@@ -311,7 +312,7 @@ function openQuestion(){
   S.view = "test"; S.phase = "ready"; S.ready = false; S.loadErr = ""; S.replayUsed = false; S.elapsed = 0;
   renderTest();
   var code = cur(), idx = S.idx;
-  Promise.all([loadAudio(code), ensureMic()]).then(function(){ if(cur()===code && S.idx===idx && S.phase==="ready"){ S.ready = true; renderStage(); if(S.exam) playQuestion(); } },
+  Promise.all([loadAudio(code), ensureMic()]).then(function(){ if(cur()===code && S.idx===idx && S.phase==="ready"){ S.ready = true; renderStage(); if(S.exam && S.idx>0) playQuestion(); } },
     function(){ if(cur()===code){ S.loadErr = "음원을 불러오지 못했습니다. 파일을 다시 열어 주세요."; renderStage(); } });
 }
 function renderTest(){
@@ -334,15 +335,17 @@ function renderStage(){
   var st = document.getElementById("stage"), ac = document.getElementById("actions"); if(!st) return;
   var sh = "", ah = "", R = S.recs[S.idx];
   if(S.phase==="ready"){
-    sh = '<div class="state">준비</div><div class="time" id="time">0:00<small>.0</small></div><p class="hint">질문이 끝나면 초시계가 자동으로 시작되고'+(S.rec?' 녹음도 같이 시작됩니다.':'합니다.')+'</p>' + (S.loadErr?'<p class="err">'+esc(S.loadErr)+'</p>':'') + (S.micErr?'<p class="err">'+esc(S.micErr)+'</p>':'');
-    ah = '<button class="btn" id="play"'+(S.ready?'':' disabled')+'>'+(S.ready?'▶ 질문 듣기':'준비 중…')+'</button>' + (S.mode==="set" && !isLast() ? '<button class="btn sec" id="skip">건너뛰기</button>' : '');
+    sh = '<div class="state">준비</div><div class="time" id="time">0:00<small>.0</small></div><p class="hint">'+((S.exam&&S.idx===0)?'준비가 되면 \'문제 듣기\'를 누르세요. 누르는 순간 시험과 전체 녹음이 시작됩니다. 질문이 끝나면 초시계가 자동으로 시작됩니다.':'질문이 끝나면 초시계가 자동으로 시작되고'+(S.rec?' 녹음도 같이 시작됩니다.':'합니다.'))+'</p>' + (S.loadErr?'<p class="err">'+esc(S.loadErr)+'</p>':'') + (S.micErr?'<p class="err">'+esc(S.micErr)+'</p>':'');
+    ah = '<button class="btn" id="play"'+(S.ready?'':' disabled')+'>'+(S.ready?(S.exam?'▶ 문제 듣기':'▶ 질문 듣기'):'준비 중…')+'</button>' + (S.mode==="set" && !isLast() ? '<button class="btn sec" id="skip">건너뛰기</button>' : '');
   } else if(S.phase==="playing"){
     sh = '<div class="state"><span class="dot pulse"></span>질문 재생 중</div><div class="time" id="time">0:00<small>.0</small></div><div class="meter" aria-hidden="true"><i id="meter"></i></div>';
     ah = '<button class="btn" disabled>질문을 듣고 있어요</button>';
   } else if(S.phase==="answering"){
     var recing = !!(mr && mr.state==="recording");
     sh = '<div class="state"><span class="dot pulse"></span>'+(recing?'답변 중 · 녹음 중':'답변 중')+'</div><div class="time on" id="time">'+timeHtml(S.elapsed)+'</div><p class="hint">말을 마치면 아래 버튼을 누르세요.</p>';
-    ah = '<button class="btn" id="finish">답변 완료</button><button class="btn sec" id="replay"'+(S.replayUsed?' disabled':'')+'>'+(S.replayUsed?'다시 듣기 사용함':'질문 다시 듣기 (1회 · 시간·녹음 초기화)')+'</button>';
+    var rpOk = !S.replayUsed && (!S.exam || S.elapsed<3000);
+    var rpTxt = S.replayUsed ? '다시 듣기 사용함' : S.exam ? (rpOk ? '질문 다시 듣기 (3초 이내 1회 · '+Math.max(1,Math.ceil((3000-S.elapsed)/1000))+'초 남음)' : '다시 듣기 시간이 지났어요') : '질문 다시 듣기 (1회 · 시간·녹음 초기화)';
+    ah = '<button class="btn" id="finish">답변 완료</button><button class="btn sec" id="replay"'+(rpOk?'':' disabled')+'>'+rpTxt+'</button>';
   } else {
     sh = '<div class="state">답변 시간</div><div class="time fin" id="time">'+timeHtml(S.elapsed)+'</div>';
     if(R){ sh += '<audio controls preload="metadata" src="'+R.url+'"></audio>'; }
@@ -365,11 +368,11 @@ function renderStage(){
   if($("save")) $("save").onclick = function(){ var r = S.recs[S.idx]; if(r && r.ready) saveBlob(r.out, recName(r)); };
   if($("again")) $("again").onclick = function(){ openQuestion(); };
   if($("home")) $("home").onclick = renderHome;
-  if(S.exam){ var rp=$("replay"); if(rp) rp.remove(); }
   refreshSave();
 }
 function playQuestion(){
   var code = cur();
+  if(S.exam && exRec && !exStarted){ exStarted=true; try{ exRec.start(1000); }catch(e){} exT0=performance.now(); }
   try{ var C = window.AudioContext || window.webkitAudioContext; if(C){ actx = actx || new C(); actx.resume(); } }catch(e){}
   loadAudio(code).then(function(url){
     player.src = url; player.currentTime = 0; S.phase = "playing"; renderStage();
@@ -390,7 +393,7 @@ function finishAnswer(){
   });
 }
 function replayQuestion(){
-  if(S.replayUsed) return; S.replayUsed = true; stopTimer(); recDiscard(); S.elapsed = 0;
+  if(S.replayUsed) return; if(S.exam && S.elapsed>=3000) return; S.replayUsed = true; stopTimer(); recDiscard(); S.elapsed = 0;
   loadAudio(cur()).then(function(url){ player.src = url; player.currentTime = 0; S.phase = "playing"; renderStage(); var pr = player.play(); if(pr && pr.catch) pr.catch(function(){}); });
 }
 
@@ -430,7 +433,7 @@ document.addEventListener("keydown", function(e){
 
 
 /* ---------- 실전 모의고사 ---------- */
-var exDest=null, exRec=null, exChunks=[], exT0=0, srcNode=null, exBlob=null, exUrl=null;
+var exStarted=false, exDest=null, exRec=null, exChunks=[], exT0=0, srcNode=null, exBlob=null, exUrl=null;
 function pick(a,n){ a=a.slice(); var o=[]; while(o.length<n&&a.length) o.push(a.splice(Math.floor(Math.random()*a.length),1)[0]); return o; }
 var C14=["G02-03b", "G02-03c", "G03-09", "G03-10", "G03-12", "G04-01b", "G05-06", "G06-03", "G06-05a", "G07-09a", "G07-10", "G08-05", "G08-07", "G09-05", "G10-07", "G11-07a", "G12-07", "G13-05", "G14-07", "G15-06", "G15-07", "G16-08", "G17-05", "G18-03", "G20-03", "G21-03", "G23-03", "G26-03"], C15=["G02-04c", "G02-04d", "G03-11a", "G03-11b", "G03-13", "G04-05", "G05-07", "G06-05b", "G07-11", "G07-12", "G08-06", "G08-08", "G11-08a", "G11-08b", "G12-08", "G13-06", "G14-06b", "G15-08", "G16-07", "G17-06", "G19-07", "G19-10", "G19-11", "G27-03", "G28-06"];
 function unitOf(c){ return c.slice(1,3); }
@@ -457,8 +460,8 @@ function startExam(limit){
       if(!srcNode){ srcNode=actx.createMediaElementSource(player); srcNode.connect(actx.destination); }
       exDest=actx.createMediaStreamDestination(); srcNode.connect(exDest);
       if(S.stream){ actx.createMediaStreamSource(S.stream).connect(exDest); }
-      exChunks=[]; exRec=new MediaRecorder(exDest.stream, mime?{mimeType:mime}:undefined);
-      exRec.ondataavailable=function(e){ if(e.data&&e.data.size) exChunks.push(e.data); }; exRec.start(1000); exT0=performance.now();
+      exChunks=[]; exStarted=false; exRec=new MediaRecorder(exDest.stream, mime?{mimeType:mime}:undefined);
+      exRec.ondataavailable=function(e){ if(e.data&&e.data.size) exChunks.push(e.data); };
     }catch(e){ S.micErr="전체 녹음을 시작하지 못했습니다. 시험은 녹음 없이 진행됩니다."; exRec=null; }
     openQuestion();
   });
@@ -517,10 +520,18 @@ function genUnits(kind){ return SETS.filter(function(s){ return s.unit.indexOf("
 function three(s){ var cs=pick(s.codes.filter(function(c){ return SPECIAL.indexOf(c)<0; }),3); cs.sort(); return cs; }
 function uid(s){ return s.codes[0].slice(1,3); }
 function rpSet(){ var rs=SETS.filter(function(s){ return s.unit.indexOf("롤플레이")===0 && s.codes.length===3; }); return pick(rs,1)[0].codes; }
+function pairsOf(u){
+  var s=SETS.filter(function(x){ return x.unit.indexOf("일반주제")===0 && uid(x)===u; })[0], out=[]; if(!s) return out;
+  s.codes.forEach(function(c,i){
+    [i-1,i+1].forEach(function(j){ var d=s.codes[j]; if(d && C14.indexOf(c)>=0 && C15.indexOf(d)>=0) out.push([c,d]); });
+  });
+  return out;
+}
 function pair(ids){
-  var ok=(ids&&ids.length?ids:null), has=function(i){ return C14.some(function(c){ return unitOf(c)===i; }) && C15.some(function(c){ return unitOf(c)===i; }); };
-  var cand=(ok||[]).filter(has); if(!cand.length){ cand=[]; for(var i=1;i<=28;i++){ var k=(i<10?"0":"")+i; if(has(k)) cand.push(k); } }
-  var u=pick(cand,1)[0]; return [pick(C14.filter(function(c){ return unitOf(c)===u; }),1)[0], pick(C15.filter(function(c){ return unitOf(c)===u; }),1)[0]];
+  var cand=[], all=[], i, k;
+  (ids||[]).forEach(function(u){ pairsOf(u).forEach(function(p){ cand.push(p); }); });
+  if(!cand.length){ for(i=1;i<=28;i++){ k=(i<10?"0":"")+i; pairsOf(k).forEach(function(p){ all.push(p); }); } cand=all; }
+  return pick(cand,1)[0];
 }
 function buildExam(){
   var all=genUnits(null), A=pick(all,1)[0], B=pick(all.filter(function(s){ return s!==A; }),1)[0], C=pick(all.filter(function(s){ return s!==A&&s!==B; }),1)[0];
