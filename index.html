@@ -235,7 +235,8 @@ function saveBlob(blob, name){
 function stamp(){ var d = new Date(), p = function(n){ return (n<10?"0":"")+n; }; return d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+"-"+p(d.getHours())+p(d.getMinutes())+p(d.getSeconds()); }
 
 /* ---------- state ---------- */
-var S = { exam:false, marks:[], open:{}, view:"home", tab:"sets", queue:[], idx:0, mode:"set", setTitle:"", phase:"ready", ready:false, loadErr:"", replayUsed:false, t0:0, elapsed:0, results:[], recs:[],
+var NEXT_SLOTS=null, EXSLOTS=[];
+var S = { showTpl: store('opic:tpl')==='1', slots:null, exam:false, marks:[], open:{}, view:"home", tab:"sets", queue:[], idx:0, mode:"set", setTitle:"", phase:"ready", ready:false, loadErr:"", replayUsed:false, t0:0, elapsed:0, results:[], recs:[],
   showText: store("opic:showText")==="1", rec: store("opic:rec")!=="0", stream:null, micErr:"" };
 var timer = null;
 function stopTimer(){ if(timer){ clearInterval(timer); timer = null; } }
@@ -267,7 +268,7 @@ function renderHome(){
   S.view = "home"; stopAll();
   var h = '<header><h1>오픽 모의테스트</h1><p class="sub">질문만 들려주고, 답변 시간을 재고, 내 답변을 녹음합니다.</p></header>';
   h += '<label class="opt" for="recopt"><input type="checkbox" id="recopt"'+(S.rec?' checked':'')+'><span>내 답변 녹음<small>마이크를 사용하며, 끝나면 WAV 파일로 저장할 수 있습니다.</small></span></label>';
-  h += '<button class="rand" id="exam" style="border-style:solid;margin-bottom:0">실전 모의고사 시작 (질문+답변 전체 녹음)</button>';
+  h += '<button class="rand" id="exam" style="border-style:solid;margin-bottom:0">실전 모의고사 시작 (Q2~Q15, 14문제 전체 녹음)</button>'; h += setBtns();
   h += '<div class="tabs" role="tablist"><button class="tab" role="tab" id="tab-sets" aria-selected="'+(S.tab==="sets")+'">세트 모의테스트</button><button class="tab" role="tab" id="tab-qs" aria-selected="'+(S.tab==="qs")+'">문제별 연습</button></div>';
   var gs = groups();
   if(S.tab==="sets"){
@@ -298,12 +299,12 @@ function renderHome(){
   Array.prototype.forEach.call($app.querySelectorAll("[data-q]"), function(b){ b.onclick = function(){ startRun([b.dataset.q], "single", ""); }; });
   Array.prototype.forEach.call($app.querySelectorAll("details.grp"), function(d){ d.addEventListener("toggle", function(){ S.open[d.dataset.u] = d.open; }); });
   var r = document.getElementById("rand"); if(r) r.onclick = function(){ startRun(pickRandom(1), "single", ""); };
-  document.getElementById("exam").onclick = function(){ startExam(); };
+  document.getElementById("exam").onclick = function(){ startExam(); }; Array.prototype.forEach.call($app.querySelectorAll("[data-pset]"), function(b){ b.onclick = function(){ startPractice(+b.dataset.pset); }; });
   var r3 = document.getElementById("rand3"); if(r3) r3.onclick = function(){ var rs = SETS.filter(function(x){ return x.unit.indexOf("롤플레이")===0; }); var s = rs[Math.floor(Math.random()*rs.length)]; startRun(s.codes.slice(), "set", s.unit.split(" (")[0]+" · "+s.title); };
 }
 
 /* ---------- test ---------- */
-function startRun(queue, mode, title){ dropAll(); S.queue = queue; S.idx = 0; S.mode = mode; S.setTitle = title; S.results = []; S.micErr = ""; wakeOn(); openQuestion(); }
+function startRun(queue, mode, title){ S.slots = NEXT_SLOTS; NEXT_SLOTS = null; dropAll(); S.queue = queue; S.idx = 0; S.mode = mode; S.setTitle = title; S.results = []; S.micErr = ""; wakeOn(); openQuestion(); }
 function cur(){ return S.queue[S.idx]; }
 function openQuestion(){
   stopTimer(); player.pause(); recDiscard(); dropRec(S.idx);
@@ -315,14 +316,16 @@ function openQuestion(){
 }
 function renderTest(){
   var code = cur(), d = Q[code];
-  var prog = S.mode==="set" ? (S.setTitle+" · "+(S.idx+1)+"/"+S.queue.length) : "문제별 연습";
+  var sl=S.slots?S.slots[S.idx]:0, tg=sl===14?" (비교)":sl===15?" (이슈)":""; var prog = S.exam ? "실전 모의고사 · Q"+sl+tg+" · "+(S.idx+1)+"/"+S.queue.length : S.slots ? S.setTitle+" · Q"+sl+tg+" · "+(S.idx+1)+"/"+S.queue.length : S.mode==="set" ? (S.setTitle+" · "+(S.idx+1)+"/"+S.queue.length) : "문제별 연습";
   var h = '<div class="bar"><button class="link" id="back">← 목록</button><span class="prog">'+esc(prog)+'</span></div>';
   h += '<div class="qhead"><span class="code">'+d.r+'</span><span class="badge">'+d.q+' · '+d.lv+'</span></div>';
   h += '<button class="toggle" id="toggleText" aria-expanded="'+S.showText+'" aria-controls="textBox">'+(S.showText?"교재 설명 숨기기":"교재 설명 보기")+'</button>';
   h += '<div class="textbox" id="textBox"'+(S.showText?'':' hidden')+'><p><b>'+esc(d.ko)+'</b></p><p class="en">'+esc(d.en)+'</p><p class="note">교재 기준 설명이라 실제 음원과 표현이 다를 수 있습니다.</p></div>';
+  h += tplHtml();
   h += '<section class="stage" id="stage" aria-live="polite"></section><div class="actions" id="actions"></div>';
   $app.innerHTML = h;
   document.getElementById("back").onclick = function(){ renderHome(); };
+  var tb=document.getElementById("toggleTpl"); if(tb) tb.onclick=function(){ S.showTpl=!S.showTpl; store("opic:tpl",S.showTpl?"1":"0"); this.textContent=S.showTpl?"답변 틀 숨기기":"답변 틀 보기"; document.getElementById("tplBox").hidden=!S.showTpl; };
   document.getElementById("toggleText").onclick = function(){ S.showText = !S.showText; store("opic:showText", S.showText?"1":"0"); this.setAttribute("aria-expanded", S.showText); this.textContent = S.showText?"교재 설명 숨기기":"교재 설명 보기"; document.getElementById("textBox").hidden = !S.showText; };
   renderStage();
 }
@@ -429,16 +432,25 @@ document.addEventListener("keydown", function(e){
 /* ---------- 실전 모의고사 ---------- */
 var exDest=null, exRec=null, exChunks=[], exT0=0, srcNode=null, exBlob=null, exUrl=null;
 function pick(a,n){ a=a.slice(); var o=[]; while(o.length<n&&a.length) o.push(a.splice(Math.floor(Math.random()*a.length),1)[0]); return o; }
+var C14=["G02-03b", "G02-03c", "G03-09", "G03-10", "G03-12", "G04-01b", "G05-06", "G06-03", "G06-05a", "G07-09a", "G07-10", "G08-05", "G08-07", "G09-05", "G10-07", "G11-07a", "G12-07", "G13-05", "G14-07", "G15-06", "G15-07", "G16-08", "G17-05", "G18-03", "G20-03", "G21-03", "G23-03", "G26-03"], C15=["G02-04c", "G02-04d", "G03-11a", "G03-11b", "G03-13", "G04-05", "G05-07", "G06-05b", "G07-11", "G07-12", "G08-06", "G08-08", "G11-08a", "G11-08b", "G12-08", "G13-06", "G14-06b", "G15-08", "G16-07", "G17-06", "G19-07", "G19-10", "G19-11", "G27-03", "G28-06"];
+function unitOf(c){ return c.slice(1,3); }
 function buildExam(){
-  var gu=SETS.filter(function(s){ return s.unit.indexOf("일반주제")===0 && s.codes.length>=3; });
-  var q=[]; pick(gu,3).forEach(function(s){ var cs=pick(s.codes,3); cs.sort(); q=q.concat(cs); });
+  var special=C14.concat(C15);
+  var gu=SETS.filter(function(s){ return s.unit.indexOf("일반주제")===0 && s.codes.filter(function(c){ return special.indexOf(c)<0; }).length>=3; });
+  var us=pick(gu,3), q=[];
+  us.forEach(function(s){ var cs=pick(s.codes.filter(function(c){ return special.indexOf(c)<0; }),3); cs.sort(); q=q.concat(cs); });
   var rs=SETS.filter(function(s){ return s.unit.indexOf("롤플레이")===0 && s.codes.length===3; });
-  q=q.concat(pick(rs,1)[0].codes); return q;
+  q=q.concat(pick(rs,1)[0].codes);
+  var ids=us.map(function(s){ return s.codes[0].slice(1,3); });
+  var ok=ids.filter(function(i){ return C14.some(function(c){ return unitOf(c)===i; }) && C15.some(function(c){ return unitOf(c)===i; }); });
+  var uid=ok.length?pick(ok,1)[0]:null;
+  var p14=uid?C14.filter(function(c){ return unitOf(c)===uid; }):C14, p15=uid?C15.filter(function(c){ return unitOf(c)===uid; }):C15;
+  q.push(pick(p14,1)[0]); q.push(pick(p15,1)[0]); return q;
 }
 function startExam(limit){
   var q=buildExam(); if(limit) q=q.slice(0,limit);
   if(exUrl){ try{ URL.revokeObjectURL(exUrl); }catch(e){} exUrl=null; } exBlob=null;
-  dropAll(); S.queue=q; S.idx=0; S.mode="exam"; S.exam=true; S.rec=true; S.setTitle="실전 모의고사"; S.results=[]; S.marks=[]; S.micErr=""; wakeOn();
+  dropAll(); S.queue=q; S.idx=0; S.mode="exam"; S.exam=true; S.slots=EXSLOTS.slice(); S.rec=true; S.setTitle="실전 모의고사"; S.results=[]; S.marks=[]; S.micErr=""; wakeOn();
   try{ var C=window.AudioContext||window.webkitAudioContext; actx=actx||new C(); actx.resume(); }catch(e){}
   ensureMic().then(function(){
     try{
@@ -468,7 +480,7 @@ function renderExamResults(){
   var rows="", tot=0;
   S.queue.forEach(function(c,i){ var d=Q[c], m=S.marks[i]||{}, v=S.results[i]; if(typeof v==="number") tot+=v;
     var at=m.qs!=null?mmss((m.qs-exT0)/1000):"–";
-    rows+='<tr><td><span style="font-family:var(--mono);color:var(--accent);font-weight:600">'+(i+1)+'. '+d.r+'</span><br><span class="note">'+esc(d.ko)+'<br>녹음 '+at+' 지점에서 시작</span></td><td class="n">'+(typeof v==="number"?mmss(v):"–")+'</td></tr>'; });
+    rows+='<tr><td><span style="font-family:var(--mono);color:var(--accent);font-weight:600">'+'Q'+(S.slots?S.slots[i]:i+2)+' '+d.r+'</span><br><span class="note">'+esc(d.ko)+'<br>녹음 '+at+' 지점에서 시작</span></td><td class="n">'+(typeof v==="number"?mmss(v):"–")+'</td></tr>'; });
   var h='<header><h1>실전 모의고사 결과</h1><p class="sub">질문과 답변이 한 파일로 녹음됩니다. 시간표를 보고 채점할 구간을 찾으세요.</p></header>';
   h+='<div class="sum"><div><b>'+S.queue.length+'</b><span>문항 수</span></div><div><b>'+mmss(tot)+'</b><span>총 답변 시간</span></div></div>';
   if(exUrl){ h+='<audio controls src="'+exUrl+'"></audio><p class="note">이 화면을 나가면 녹음이 사라집니다. 먼저 저장하세요.</p>'; }
@@ -479,6 +491,54 @@ function renderExamResults(){
   var sv=document.getElementById("exsave"); if(sv) sv.onclick=function(){ saveBlob(exBlob,"OPIc_exam_full_"+stamp()+"."+extOf(exBlob)); };
   document.getElementById("exagain").onclick=function(){ startExam(); };
   document.getElementById("tohome").onclick=renderHome;
+}
+
+var KIND={"1": "\uacf5\ud1b5\ud615", "2": "\uacf5\ud1b5\ud615", "3": "\uc120\ud0dd\ud615", "4": "\uc120\ud0dd\ud615", "5": "\uc120\ud0dd\ud615", "6": "\uc120\ud0dd\ud615", "7": "\uacf5\ud1b5\ud615", "8": "\uacf5\ud1b5\ud615", "9": "\uc120\ud0dd\ud615", "10": "\uacf5\ud1b5\ud615", "11": "\uacf5\ud1b5\ud615", "12": "\uc120\ud0dd\ud615", "13": "\uc120\ud0dd\ud615", "14": "\uc120\ud0dd\ud615", "15": "\uacf5\ud1b5\ud615", "16": "\uacf5\ud1b5\ud615", "17": "\uacf5\ud1b5\ud615", "18": "\uacf5\ud1b5\ud615", "19": "\uacf5\ud1b5\ud615", "20": "\uacf5\ud1b5\ud615", "21": "\uacf5\ud1b5\ud615", "22": "\uacf5\ud1b5\ud615", "23": "\uacf5\ud1b5\ud615", "24": "\uacf5\ud1b5\ud615", "25": "\uacf5\ud1b5\ud615", "26": "\uacf5\ud1b5\ud615", "27": "\uacf5\ud1b5\ud615", "28": "\uacf5\ud1b5\ud615"};
+var TPL={
+ q2:["단순 묘사 (1-1 / 1-2)","1. Ok/ Sure/ Of course, Let me tell you about it. (Oh that's a good question. Let me think.)","2. Most of all, / First, I like ...","3. Because they have the best ... (price/storyline/view)","4. I guess that's it."],
+ q3:["세부 묘사 · 루틴 (어디로, 누구랑, 얼마나 자주) (1-2 / 1-3)","1. Let me tell you about it.","2. Most of all, I go to ... once a month with my wife.","3. Because it's best. (and they have the best location)","4. I guess that's it."],
+ q4:["경험 (2-1~2-4) · 실내/실외 경험, 어릴 적과 비교","1. I remember/ when I had a family gathering","2. It was last month.","3. I invited all my family.","4. On the first day, we made special Korean food together.","5. And on the last day, we ordered some Chinese food.","6. At the same time, we talked about this and that.","7. Everything was super fun."],
+ q5:["루틴 · 처음부터 끝까지 (묘사 1-1 / 1-2)","1. Let me tell you about it.","2. Most of all, I check everything online","3. Next, I book everything online.","4. Because it's fast. (+And I get some popcorn.)","5. I guess that's it."],
+ q6:["경험 (2-1~2-4)","1. I remember/ when I had a family gathering","2. It was last year","3. I invited all my family.","4. First, we made special Korean food together.","5. And also, we ordered some Chinese food for a big dinner.","6. At the same time, we talked about this and that.","7. Everything was super fun."],
+ q7:["사건 (3-1, 3-2, 3-3) · 문제가 생겼던 일","1. I remember when I had a problem.","2. It was last month.","3. I was watching a Netflix movie.","4. But suddenly my TV stopped.","5. I checked everything.","6. It was a technical problem.","7. Anyways, everything went fine.","8. But it was a nightmare."],
+ q11:["롤플레이 · 질문하기","1. Hi there.","2. I have some questions.","3. First, What kinds of items (sizes, colors, brands, models, prices, schedules) do you have?","4. Second/Next, How much is it? Do you have a discount? (스케줄: How about 3 o'clock? If not, how about next week?)","5. Oh one more thing, Do you have a website? (+Where is your office/store? Do you have a parking lot? +What time do you open?)","6. Thank you so much. Have a good day. Bye."],
+ q12:["롤플레이 · 문제 해결하기","1. Hi there. This is Kim again.","2. I'm sorry (I just got the item) but there are some problems.","3. Details (Broken items, Boss call)","4. Anyways, I have some suggestions.","5. First, Can I exchange it? / Can I reschedule it?","6. If not/ Or, Can I refund it? / Can I cancel it? (+ Do you have any recommendations?)","7. Thank you so much. Have a good day. Bye.","비상 답변: Do you have any recommendations? / Can we meet and discuss it? When are you free? How about this evening? / (현장) Can I talk to your manager pls?"],
+ q13:["롤플레이 · 12번 관련 본인 경험 (사건 3-1~3-3)","1. I remember when I had a problem.","2. It was last month.","3. I went to the beach.","4. But I got a call from my boss. And there were some problems.","5. So I had to cancel everything.","6. Anyways, everything went fine.","7. But it was a nightmare."],
+ q14:["비교 (3-1, 3-2, 3-3)","1. There are several differences.","2. Most of all, (First), in the past, we used to have simple technology and simple furniture.","3. But now, everything is different.","4. You know, in Korea we have a high population.","5. And so we have high competition everywhere/ especially in the furniture/technology industry.","6. Thanks to this high competition, we can enjoy better quality now.","(+ At the same time, My experience / Plus, I also like to talk about the advantages and the disadvantages.)","8. Anyways, this is about the difference between before and now."],
+ q15:["이슈 / 트렌드 (4)","1. Let me tell you about it.","2. Most of all, housing prices are the biggest issue.","3. Because housing prices are very expensive in big cities.","4. I remember watching a YouTube video.","5. On the news, they said that Korea was the best in the housing prices.","6. Anyways, housing prices are the biggest issue."]
+};
+function tkey(n){ return n<=4?"q"+n : n<=10?"q"+(5+(n-5)%3) : "q"+n; }
+function tplHtml(){
+  if(!S.slots) return ""; var t=TPL[tkey(S.slots[S.idx])]; if(!t) return "";
+  return '<button class="toggle" id="toggleTpl">'+(S.showTpl?"답변 틀 숨기기":"답변 틀 보기")+'</button><div class="textbox" id="tplBox"'+(S.showTpl?'':' hidden')+'><p><b>'+esc(t[0])+'</b></p>'+t.slice(1).map(function(x){ return '<p class="en">'+esc(x)+'</p>'; }).join("")+'</div>';
+}
+var SPECIAL = C14.concat(C15);
+function genUnits(kind){ return SETS.filter(function(s){ return s.unit.indexOf("일반주제")===0 && (!kind || KIND[+s.codes[0].slice(1,3)]===kind) && s.codes.filter(function(c){ return SPECIAL.indexOf(c)<0; }).length>=3; }); }
+function three(s){ var cs=pick(s.codes.filter(function(c){ return SPECIAL.indexOf(c)<0; }),3); cs.sort(); return cs; }
+function uid(s){ return s.codes[0].slice(1,3); }
+function rpSet(){ var rs=SETS.filter(function(s){ return s.unit.indexOf("롤플레이")===0 && s.codes.length===3; }); return pick(rs,1)[0].codes; }
+function pair(ids){
+  var ok=(ids&&ids.length?ids:null), has=function(i){ return C14.some(function(c){ return unitOf(c)===i; }) && C15.some(function(c){ return unitOf(c)===i; }); };
+  var cand=(ok||[]).filter(has); if(!cand.length){ cand=[]; for(var i=1;i<=28;i++){ var k=(i<10?"0":"")+i; if(has(k)) cand.push(k); } }
+  var u=pick(cand,1)[0]; return [pick(C14.filter(function(c){ return unitOf(c)===u; }),1)[0], pick(C15.filter(function(c){ return unitOf(c)===u; }),1)[0]];
+}
+function buildExam(){
+  var all=genUnits(null), A=pick(all,1)[0], B=pick(all.filter(function(s){ return s!==A; }),1)[0], C=pick(all.filter(function(s){ return s!==A&&s!==B; }),1)[0];
+  var q=three(A).concat(three(B),three(C),rpSet(),pair([uid(A),uid(B),uid(C)]));
+  EXSLOTS=[2,3,4,5,6,7,8,9,10,11,12,13,14,15]; return q;
+}
+function startPractice(n){
+  var q,sl;
+  if(n===1){ q=three(pick(genUnits(null),1)[0]); sl=[2,3,4]; }
+  else if(n===2){ q=three(pick(genUnits(null),1)[0]); sl=[5,6,7]; }
+  else if(n===3){ q=three(pick(genUnits(null),1)[0]); sl=[8,9,10]; }
+  else if(n===4){ q=rpSet(); sl=[11,12,13]; }
+  else { q=pair(null); sl=[14,15]; }
+  NEXT_SLOTS=sl; startRun(q,"set","SET "+n);
+}
+function setBtns(){
+  var d=[["SET 1","Q2~4 · 선택/공통 랜덤"],["SET 2","Q5~7 · 선택/공통 랜덤"],["SET 3","Q8~10 · 선택/공통 랜덤"],["SET 4","Q11~13 · 롤플레이"],["SET 5","Q14~15 · 비교·이슈"]];
+  return '<div class="group-h">SET별 연습 (매번 다른 주제)</div><div class="list" style="display:grid;grid-template-columns:1fr 1fr">'+d.map(function(x,i){ return '<button class="row" data-pset="'+(i+1)+'" style="min-width:0"><span class="t">'+x[0]+'</span><span class="r">›</span><span class="m" style="grid-column:1/3">'+x[1]+'</span></button>'; }).join("")+'</div>';
 }
 renderHome();
 </script>
